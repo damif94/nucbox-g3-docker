@@ -36,6 +36,8 @@ services:
       # push-alert skill (Pushover emergency alerts to Damian's iPhone). Optional, like Twilio.
       - PUSHOVER_APP_TOKEN=${PUSHOVER_APP_TOKEN:-}
       - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY:-}
+      # Voice-message transcription (Whisper via Groq). Optional.
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
     volumes:
       # All agent state: config.yaml, SOUL.md, memories, skills, cron, sessions
       - /srv/data/hermes:/opt/data
