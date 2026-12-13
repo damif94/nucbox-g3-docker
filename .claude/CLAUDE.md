@@ -96,6 +96,31 @@ its README for the engine details).
   clears its lock at startup. When testing while the bot is up, always pass
   `-e PROFILE_DIR=/tmp/testprofile`.
 
+#### book-torrent-bot (magnet → book or audiobook over Telegram)
+
+Send a magnet link or a `.torrent` file to its own Telegram bot and get the book
+back in the chat (`book-torrent-bot/`, see its README). Audiobooks too.
+
+- Adds the torrent to **qBittorrent** over its WebUI API (`http://qbittorrent:8080`, joins the
+  `media` network), category `books`, saved in `/srv/data/downloads/books`. Login:
+  `QBIT_USERNAME` / `QBIT_PASSWORD` in `.env`.
+- Downloads **only the book files** (others get priority 0) and **one format per book**, the first
+  in `BOOKS_PREFER` (default epub > pdf > azw3 > mobi …). Uploads ≤ 50 MB (Bot API limit), max
+  `BOOKS_MAX_FILES` per torrent; the rest stays on disk. File types are told apart **by extension only**.
+- **Audiobooks**: a torrent with ≥ `BOOKS_AUDIO_MIN_MB` (30) of audio, or audio and no book. One audio
+  format (`BOOKS_AUDIO_PREFER`, m4b first) plus any companion book. Sent as playable audio in chapter order,
+  in parts under 45 MB built with **ffmpeg `-c copy`** (big files cut, small chapters joined) in the
+  container's `/tmp`, one group at a time. Max `BOOKS_MAX_AUDIO_PARTS` (60).
+- After sending: **`BOOKS_AFTER_SEND=purge`** here (torrent and files deleted). When anything was not sent
+  (too big, over a limit, failed), `purge` acts as `remove` and the files stay on disk.
+- **Job state is a qBittorrent tag** (`tg_<chat>_<msg>_<status msg>`), so the bot is stateless and
+  survives restarts. A torrent that was already in qBittorrent is only tagged, never reprioritised
+  or deleted.
+- **Needs its own bot token** (`BOOKS_BOT_TOKEN`): it long-polls, so it can't share paywall-pdf's.
+  Allowed chats: `BOOKS_ALLOWED_CHAT_IDS`, falling back to `TELEGRAM_CHAT_ID`.
+- Mounts `/srv/data/downloads` **read-only**; no host port, no UFW rule. Locally built
+  (`book-torrent-bot:local`, watchtower disabled): `docker compose --env-file ../.env up -d --build`.
+
 #### portfolio-dashboard (bank CSV → portfolio dashboard)
 
 React app (`portfolio-dashboard/`, see its README) that turns the bank's four CSV
@@ -230,10 +255,12 @@ skills go to the hermes repo, and so do docs: see its README.
   and `sandbox-runner-1`, a **privileged Docker-in-Docker** container that runs the AI-generated code.
   Images share one release (`N8N_SANDBOX_VERSION` in `.env`, pinned, no watchtower): bump all three together.
 - **Never publish ports** of the sandbox services or `searxng`; they live on `sandbox_network` and n8n reaches
-  them by service name. n8n's own settings: `N8N_INSTANCE_AI_SANDBOX_*`, `N8N_SANDBOX_SERVICE_*`.
+  them by service name. The sandbox connection (provider `n8n-sandbox`, URL `http://sandbox-api:8080`, API key) is
+  set **in the UI** (instance AI settings), not via `N8N_INSTANCE_AI_SANDBOX_*` / `N8N_SANDBOX_SERVICE_*` env vars:
+  env-managed fields can't be edited there, so don't put them back in the compose file.
 - `searxng` is the Assistant's web search (`N8N_INSTANCE_AI_SEARXNG_URL`); `searxng-settings.yml` enables its JSON API.
-- The sandbox on/off switch is also stored in n8n's DB and **overrides the env**: if the log says
-  `Sandbox: enabled=false (DB override ...)`, enable it in the instance AI settings in the UI.
+- The sandbox on/off switch lives in n8n's DB too: if the log says `Sandbox: enabled=false`, enable it in the
+  instance AI settings in the UI.
 - Assistant model key: `N8N_INSTANCE_AI_MODEL_API_KEY` in `.env` (Anthropic/OpenAI/OpenRouter), or set in the UI.
 
 #### Samba (SMB) share of the Toshiba drive
@@ -276,6 +303,7 @@ Services start independently: `cd <service> && docker compose --env-file ../.env
 | samba | 139, 445 | running (SMB share of `/mnt/toshiba`) |
 | ateneo-medico | — (via NPM) | running (subpath on `damianferencz.org/ateneo-medico`) |
 | paywall-pdf | — (outbound only) | running (Telegram bot: link → article PDF) |
+| book-torrent-bot | — (outbound only) | running (Telegram bot: magnet/.torrent → qBittorrent → book in chat) |
 | portfolio-dashboard | — (via NPM) | running (subpath on `damianferencz.org/portfolio`, own sign-in screen) |
 | edifica | — (via NPM), 8025 (Mailpit UI) | running (subpath on `damianferencz.org/edifica`; backend + web + Mailpit) |
 | edifica-dev | — (via NPM), 8026 (Mailpit UI) | running (subpath on `damianferencz.org/edifica-dev`; dev/demo instance) |

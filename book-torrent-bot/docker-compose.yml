@@ -1,0 +1,45 @@
+services:
+  book-torrent-bot:
+    build: .
+    image: book-torrent-bot:local
+    container_name: book-torrent-bot
+    restart: unless-stopped
+    environment:
+      # Needs its OWN bot (BotFather): two bots long-polling one token steal
+      # each other's updates, so it can't share paywall-pdf's token.
+      - BOOKS_BOT_TOKEN=${BOOKS_BOT_TOKEN:?set BOOKS_BOT_TOKEN in .env}
+      - BOOKS_ALLOWED_CHAT_IDS=${BOOKS_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - QBIT_URL=http://qbittorrent:8080
+      - QBIT_USERNAME=${QBIT_USERNAME:?set QBIT_USERNAME in .env}
+      - QBIT_PASSWORD=${QBIT_PASSWORD:?set QBIT_PASSWORD in .env}
+      # Path as qBittorrent sees it; the same path is mounted here read-only
+      - BOOKS_SAVE_PATH=/data/downloads/books
+      - BOOKS_PREFER=${BOOKS_PREFER:-epub,pdf,azw3,mobi,azw,fb2,djvu,cbz,cbr,docx,doc,rtf}
+      - BOOKS_MAX_FILES=${BOOKS_MAX_FILES:-20}
+      # Audiobooks: one audio format per torrent (first match), sent as parts under 50 MB
+      - BOOKS_AUDIO_PREFER=${BOOKS_AUDIO_PREFER:-m4b,mp3,m4a,aac,ogg,opus,flac,wma,wav}
+      - BOOKS_AUDIO_MIN_MB=${BOOKS_AUDIO_MIN_MB:-30}
+      - BOOKS_MAX_AUDIO_PARTS=${BOOKS_MAX_AUDIO_PARTS:-60}
+      # seed = keep seeding | remove = drop torrent, keep files | purge = drop both
+      - BOOKS_AFTER_SEND=${BOOKS_AFTER_SEND:-seed}
+      - TZ=${TZ:-America/Montevideo}
+    volumes:
+      # qBittorrent's /data/downloads, read-only: the bot only reads finished files
+      - /srv/data/downloads:/data/downloads:ro
+    networks:
+      - media
+    # Audio parts are built in /tmp (the container layer), one group at a time
+    mem_limit: 384m
+    labels:
+      # Locally built image, nothing for watchtower to pull
+      - com.centurylinklabs.watchtower.enable=false
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  media:
+    external: true
