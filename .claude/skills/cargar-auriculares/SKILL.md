@@ -1,6 +1,6 @@
 ---
 name: cargar-auriculares
-description: Load music from metatube onto Damian's underwater MP3 headphones (USB label "S18", 29 GB FAT32). Use when the user wants to load, copy, add or delete music on the headphones/auriculares/auris/S18, or says "cargar música". Handles everything end to end: asks them to plug it in, asks which music, mounts, converts to MP3, copies, and unmounts.
+description: Load music from metatube onto Damian's underwater MP3 headphones (USB label "S18", 29 GB FAT32). Use when the user wants to load, copy, add or delete music on the headphones/auriculares/auris/S18, or says "cargar música". Handles everything end to end: asks them to plug it in, asks which music, downloads the official album from YouTube if it is not in metatube yet, mounts, converts to MP3, copies, and unmounts.
 ---
 
 # Load music onto the S18 headphones
@@ -39,6 +39,36 @@ free space, then ask in **one** question: what to load from metatube, and whethe
 to delete anything already on the player. Accept loose names ("el de Campodónico",
 "Todo...") and match them to real paths; confirm only if ambiguous.
 
+### 2b. If the album is not in metatube: download it
+
+Search the server first (`find /srv/data/media -maxdepth 4 -iname '*<name>*'`).
+If it is not there, download the **official album** with yt-dlp inside the
+`metatube` container. Use the artist's official releases, never user-made
+playlists (they are often incomplete, clean, sped-up or instrumental versions):
+
+```bash
+docker exec metatube yt-dlp --flat-playlist --print '%(id)s | %(title)s' \
+  'https://www.youtube.com/@<artist-handle>/releases'
+```
+
+Album playlists there have ids starting with `OLAK5uy_`. Pick the one matching
+the album (the plain edition unless the user asked for a deluxe/"+" one). If the
+handle is unknown, or the channel has no releases tab, or the album is not listed,
+ask the user before using any other source.
+
+Download straight to MP3 192k, numbered in album order, into its own folder:
+
+```bash
+docker exec metatube yt-dlp -q --no-warnings -x --audio-format mp3 --audio-quality 192K \
+  -o '/downloads/<Album>/%(playlist_index)02d - %(title)s.%(ext)s' \
+  'https://www.youtube.com/playlist?list=<OLAK5uy_id>'
+ls -la "/srv/data/media/metatube/<Album>"
+```
+
+Check the track count matches the album. Then load the folder with step 5 as
+usual (the files are already MP3, so the script only cleans names and copies).
+The download stays in metatube afterwards, so it can be loaded again later.
+
 ## 3. Mount
 
 ```bash
@@ -67,7 +97,9 @@ The script:
 - converts anything that is not MP3 (metatube mostly saves `.webm` video) to
   MP3 192k using **ffmpeg inside the `metatube` container** (the host has no ffmpeg),
   in a temp dir `.s18-tmp` it deletes afterwards. Originals are never modified.
-- replaces characters the player can't show (`｜ ⧸ ： |` etc.) with ` - `.
+- replaces characters the player can't show (`｜ ⧸ ： |` etc.) with ` - `, and
+  drops `* ? " < > \` and their fullwidth forms (`＊ ？ ＂ ＜ ＞ ＼`, which yt-dlp
+  writes in place of the forbidden ASCII ones).
 - a folder goes to `/mnt/s18/<folder>/`, a single file to the player root.
 - checks free space before copying, runs `sync`, then lists the player contents.
 
@@ -82,5 +114,7 @@ sync && sudo umount /mnt/s18 && sudo rmdir /mnt/s18
 ```
 
 Then tell the user what was loaded/deleted, the free space left, and that they
-can unplug it. Mention that files sort alphabetically on the player (no track
-numbers), and offer to number them if they give the order.
+can unplug it. The player sorts files alphabetically and ignores tags. Albums
+downloaded in step 2b are already numbered (`01 - …`), so they play in order. For
+anything else without numbers, mention this and offer to number the files if the
+user gives the order.

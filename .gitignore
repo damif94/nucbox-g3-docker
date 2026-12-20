@@ -82,3 +82,5 @@ mcp/credentials/
 # Local debug tooling (net-probe connectivity monitor — local-only, not committed)
 # ------------------------------
 scripts/
+# ...but skills' own helper scripts are part of the skill and are committed
+!.claude/skills/*/scripts/
