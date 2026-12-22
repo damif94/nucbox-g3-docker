@@ -1,0 +1,10 @@
+# MCP gateway client tokens — copy to tokens.conf (git-ignored) and fill in.
+# Each line maps "<Authorization header>|<module>" to 1 (allowed).
+# Generate a token with:  python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+# Apply changes with:     docker restart mcp-router
+
+# Token allowed on every module (regex: any module after the "|"):
+"~^Bearer\ CHANGE_ME_ADMIN_TOKEN\|"  1;
+
+# Token scoped to specific modules (exact matches, one line per module):
+# "Bearer CHANGE_ME_SCOPED_TOKEN|wikipedia"  1;

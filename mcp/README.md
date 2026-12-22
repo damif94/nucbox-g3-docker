@@ -11,136 +11,115 @@ Claude (client)
 mcp.damianferencz.org:443  (NPM)
     │
     ▼
-mcp-router:4781  (nginx)
-    ├── /<name>     → mcp-server:3000/<name>   (one route per MCP)
+mcp-router:4781  (nginx — checks the token for the requested module)
+    ├── /<name>     → mcp-server:3000/<name>/   (one regex route for every module)
     └── /health     → 200 OK (no auth)
 
 mcp-server:3000  (single Python process)
-    ├── /n8n        ← FastMCP "n8n"
-    └── /wikipedia  ← FastMCP "wikipedia"
+    ├── /homelab      ← every module below in one server (tools: <module>_<tool>)
+    ├── /n8n          ← mcps/n8n.py
+    ├── /qbittorrent  ← mcps/qbittorrent.py
+    ├── /radarr       ← mcps/radarr.py
+    ├── /sonarr       ← mcps/sonarr.py
+    └── /wikipedia    ← mcps/wikipedia.py
 ```
 
-Tools are split into modules under `mcp-server/mcps/`. Each module owns one integration and exposes a `register(mcp)` function. `server.py` creates one `FastMCP` instance per module, mounts them all in a parent Starlette app, and runs a single uvicorn process.
+**`/homelab` is the endpoint to use.** It mounts every module under its own namespace, so one client connection gets all tools, named `<module>_<tool>` (e.g. `n8n_list_workflows`, `wikipedia_search_wikipedia`). The per-module routes stay available for clients that should only see one integration. `homelab` is a reserved name: a module can't be called `homelab.py`.
+
+`server.py` imports every module in `mcp-server/mcps/` that defines `register(mcp)`, gives each one its own `FastMCP` instance and mounts it at `/<module-name>` (underscores become dashes). A module whose `register()` fails, for example because an env var is missing, is skipped and logged; the others keep working.
 
 ### Layout
 
 ```
 mcp/
 ├── docker-compose.yml
-├── nginx.conf
+├── nginx.conf             ← routing + auth (no secrets)
+├── tokens.conf            ← client tokens (git-ignored)
+├── tokens.conf.example
 └── mcp-server/
     ├── Dockerfile
     ├── requirements.txt
-    ├── server.py          ← entrypoint: mounts all sub-apps, wires lifespans
+    ├── server.py          ← auto-discovers and mounts mcps/*
     └── mcps/
-        ├── __init__.py
-        ├── n8n.py         ← register(mcp): n8n automation tools
-        └── wikipedia.py   ← register(mcp): Wikipedia search tools
+        ├── _arr.py        ← shared Servarr client (underscore: not mounted)
+        ├── n8n.py
+        ├── qbittorrent.py
+        ├── radarr.py
+        ├── sonarr.py
+        └── wikipedia.py
 ```
 
 ---
 
 ## Adding a new MCP
 
-### 1. Create `mcp-server/mcps/<name>.py`
+1. **Create `mcp-server/mcps/<name>.py`** with a `register` function:
 
-```python
-from fastmcp import FastMCP
+   ```python
+   from fastmcp import FastMCP
 
-def register(mcp: FastMCP) -> None:
+   def register(mcp: FastMCP) -> None:
 
-    @mcp.tool()
-    async def my_tool(param: str) -> dict:
-        """One-line description shown to the LLM."""
-        ...
-```
+       @mcp.tool()
+       async def my_tool(param: str) -> dict:
+           """One-line description shown to the LLM."""
+           ...
+   ```
 
-### 2. Update `mcp-server/server.py`
+   Read config from env vars inside `register()`. If the module needs new env vars, add them to the `mcp-server` service in `docker-compose.yml` and to `../.env` / `../.env.example`.
 
-```python
-from mcps import n8n, wikipedia, mymodule   # ← add import
+2. **Deploy:**
 
-# create instance
-mymodule_mcp = FastMCP("mymodule")
-mymodule_app = mymodule_mcp.http_app(path="/", transport="streamable-http")
-mymodule.register(mymodule_mcp)
+   ```bash
+   cd /home/damian/nucbox-g3-docker/mcp
+   docker compose --env-file ../.env up -d --build
+   docker logs mcp-server | grep mounted   # expect: mounted MCP /<name>
+   ```
 
-# wire lifespan
-@asynccontextmanager
-async def lifespan(app):
-    async with n8n_app.lifespan(app):
-        async with wikipedia_app.lifespan(app):
-            async with mymodule_app.lifespan(app):  # ← add
-                yield
+   No change to `server.py` or `nginx.conf` is needed. The module's tools also appear in `/homelab` as `<name>_<tool>`, so clients connected there get them after reconnecting. Tokens with access to every module can use it right away; a scoped token needs a line in `tokens.conf`.
 
-# add mount
-app = Starlette(routes=[
-    ...
-    Mount("/mymodule", app=mymodule_app),           # ← add
-])
-```
+3. **Verify** (expects `200`):
 
-### 3. Add a route to `nginx.conf`
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://192.168.0.100:4781/<name> \
+     -H "Authorization: Bearer $MCP_GATEWAY_TOKEN" \
+     -H "Content-Type: application/json" \
+     -H "Accept: application/json, text/event-stream" \
+     -d '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
+   ```
 
-```nginx
-location = /mymodule {
-  if ($mcp_auth_ok = 0) {
-    return 401 '{"error":"Unauthorized"}';
-  }
-  proxy_pass         http://mcp-server:3000/mymodule/;
-  proxy_http_version 1.1;
-  proxy_set_header   Host $host;
-  proxy_set_header   X-Real-IP $remote_addr;
-  proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
-  proxy_set_header   X-Forwarded-Proto $scheme;
-  proxy_buffering    off;
-  proxy_read_timeout 300s;
-}
-```
+   `401` means the token isn't allowed for that module; `404` means the module wasn't mounted (check `docker logs mcp-server`).
 
-### 4. Deploy
+4. **Clients:** anything connected to `/homelab` already has it. To give a client only this module:
 
-```bash
-cd /home/damian/nucbox-g3-docker/mcp
-docker compose --env-file ../.env up -d --build
-docker restart mcp-router
-```
+   ```bash
+   claude mcp add --transport http <name> https://mcp.damianferencz.org/<name> \
+     --header "Authorization: Bearer <token>"
+   ```
 
-### 5. Verify
-
-```bash
-curl -s -X POST http://192.168.0.100:4781/mymodule \
-  -H "Authorization: Bearer DPeEexgHjIdpSk2usqzdMPJn2i4+ONjVFQeRHmxywvw=" \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
-
-# Expected: {"error":{"message":"Bad Request: Missing session ID",...}}
-# A 404 means the route wasn't picked up — check nginx.conf and restart mcp-router.
-```
-
-### 6. Register in Claude Code
-
-```bash
-claude mcp add --transport http mymodule https://mcp.damianferencz.org/mymodule \
-  --header "Authorization: Bearer DPeEexgHjIdpSk2usqzdMPJn2i4+ONjVFQeRHmxywvw="
-```
-
-### 7. Update CLAUDE.md
-
-Add the service to the services table in `../.claude/CLAUDE.md`.
+5. **Update CLAUDE.md:** add the service to the services table in `../.claude/CLAUDE.md`.
 
 ---
 
 ## Auth tokens
 
-All tokens are listed in `nginx.conf` under the `map $http_authorization $mcp_auth_ok` block. To add a new client:
+Tokens are **never committed**. They live in `tokens.conf` (git-ignored), mounted into the router as `/etc/nginx/mcp-tokens.conf`. The main token is also stored as `MCP_GATEWAY_TOKEN` in `../.env` (git-crypt encrypted).
+
+Each line maps `"<Authorization header>|<module>"` to `1`:
 
 ```nginx
-"Bearer <new-token>" 1;
+# allowed on every module (regex)
+"~^Bearer\ <token>\|"  1;
+
+# allowed on one module only
+"Bearer <token>|wikipedia"  1;
 ```
 
-Then reload: `docker restart mcp-router`.
+A token scoped to some modules can't use `/homelab` unless you also allow `"Bearer <token>|homelab"`, which then exposes every module's tools to it.
+
+Generate a token with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'` (URL-safe characters, no regex escaping needed), then `docker restart mcp-router`.
+
+To rotate a token: replace it in `tokens.conf`, restart the router, and update every client (`../.env`, `../.mcp.json`, `~/.claude.json`, and any other place it was registered).
 
 ---
 
@@ -148,6 +127,22 @@ Then reload: `docker restart mcp-router`.
 
 | Path | Description |
 |------|-------------|
+| `/homelab` | All modules in one server (tools prefixed `<module>_`) |
 | `/n8n` | n8n automation tools |
+| `/radarr` | Movies: search, add, list (missing/downloaded), queue, trigger search, quality profiles |
+| `/sonarr` | Series: search, add, list, calendar, missing episodes, queue, trigger search, quality profiles |
+| `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
 | `/wikipedia` | Wikipedia search tools |
+
+### Module config
+
+The gateway joins the `media` network to reach the *arr containers by name. Env vars (in `../.env`, wired in `docker-compose.yml`):
+
+| Module | Vars |
+|---|---|
+| radarr | `RADARR_API_KEY` (URL fixed to `http://radarr:7878`); optional `RADARR_DEFAULT_PROFILE` |
+| sonarr | `SONARR_API_KEY` (URL fixed to `http://sonarr:8989`); optional `SONARR_DEFAULT_PROFILE` |
+| qbittorrent | `QBIT_USERNAME`, `QBIT_PASSWORD` (shared with book-torrent-bot) |
+
+Without a default profile, `add_movie` / `add_series` use the quality profile most used in the library.
 | `/health` | Health check — no auth required |

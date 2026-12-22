@@ -1,56 +1,91 @@
+"""MCP gateway backend.
+
+Every module in mcps/ that defines register(mcp) becomes its own MCP server,
+mounted at /<module-name> (underscores become dashes: my_mod.py -> /my-mod),
+and all of them together at /homelab.
+Adding an integration is just dropping a file in mcps/ and rebuilding.
+"""
+
+import importlib
+import logging
 import os
+import pkgutil
+from contextlib import AsyncExitStack, asynccontextmanager
+
 import uvicorn
-from contextlib import asynccontextmanager, AsyncExitStack
+from fastmcp import FastMCP
 from starlette.applications import Starlette
 from starlette.routing import Mount
-from fastmcp import FastMCP
-from mcps import n8n, wikipedia, google_drive
+
+import mcps
 
 PORT = int(os.environ.get("PORT", "3000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 
-# ── Static MCPs ───────────────────────────────────────────────────────────────
+log = logging.getLogger("mcp-gateway")
+logging.basicConfig(level=logging.INFO)
 
-n8n_mcp = FastMCP("n8n")
-wikipedia_mcp = FastMCP("wikipedia")
 
-n8n.register(n8n_mcp)
-wikipedia.register(wikipedia_mcp)
+AGGREGATE = "homelab"  # route that bundles every module into one MCP server
 
-n8n_app = n8n_mcp.http_app(path="/", transport="streamable-http")
-wikipedia_app = wikipedia_mcp.http_app(path="/", transport="streamable-http")
 
-# ── Google Drive — one instance per account ───────────────────────────────────
+def load_modules() -> dict[str, FastMCP]:
+    """Import every mcps/<name>.py and build one FastMCP server per module."""
+    servers = {}
+    for info in sorted(pkgutil.iter_modules(mcps.__path__), key=lambda m: m.name):
+        if info.name.startswith("_"):
+            continue
+        route = info.name.replace("_", "-")
+        if route == AGGREGATE:
+            log.error("skipping module %r: name is reserved for the aggregate server", route)
+            continue
+        module = importlib.import_module(f"mcps.{info.name}")
+        register = getattr(module, "register", None)
+        if register is None:
+            continue
+        mcp = FastMCP(route)
+        try:
+            register(mcp)
+        except Exception:
+            # A module with missing config (e.g. an unset env var) must not take
+            # the other integrations down with it.
+            log.exception("skipping MCP %r: register() failed", route)
+            continue
+        servers[route] = mcp
+        log.info("mounted MCP /%s", route)
+    return servers
 
-GOOGLE_CREDS_DIR = os.environ.get("GOOGLE_CREDS_DIR", "/run/secrets/google")
-_accounts = [a.strip() for a in os.environ.get("GOOGLE_ACCOUNTS", "").split(",") if a.strip()]
 
-google_apps: dict = {}
-for _name in _accounts:
-    _token_path = os.path.join(GOOGLE_CREDS_DIR, _name, "token.json")
-    _mcp = FastMCP(f"google-{_name}")
-    google_drive.register(_mcp, _token_path)
-    google_apps[_name] = _mcp.http_app(path="/", transport="streamable-http")
+SERVERS = load_modules()
 
-# ── App ───────────────────────────────────────────────────────────────────────
+# /homelab: one MCP with every module mounted under its own namespace, so
+# tools show up as <module>_<tool> (e.g. n8n_list_workflows). Lets a client
+# add a single connector instead of one per module.
+homelab = FastMCP(
+    AGGREGATE,
+    instructions="Homelab tools. Each tool is prefixed with the service it "
+    "controls: " + ", ".join(SERVERS) + ".",
+)
+for route, server in SERVERS.items():
+    homelab.mount(server, namespace=route.replace("-", "_"))
+log.info("mounted MCP /%s (%s)", AGGREGATE, ", ".join(SERVERS))
+
+APPS = {
+    route: server.http_app(path="/", transport="streamable-http")
+    for route, server in {**SERVERS, AGGREGATE: homelab}.items()
+}
 
 
 @asynccontextmanager
 async def lifespan(app):
     async with AsyncExitStack() as stack:
-        await stack.enter_async_context(n8n_app.lifespan(app))
-        await stack.enter_async_context(wikipedia_app.lifespan(app))
-        for ga in google_apps.values():
-            await stack.enter_async_context(ga.lifespan(app))
+        for sub in APPS.values():
+            await stack.enter_async_context(sub.lifespan(app))
         yield
 
 
 app = Starlette(
-    routes=[
-        Mount("/n8n", app=n8n_app),
-        Mount("/wikipedia", app=wikipedia_app),
-        *[Mount(f"/google-{name}", app=ga) for name, ga in google_apps.items()],
-    ],
+    routes=[Mount(f"/{route}", app=sub) for route, sub in APPS.items()],
     lifespan=lifespan,
 )
 

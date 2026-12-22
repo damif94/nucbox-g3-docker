@@ -69,8 +69,8 @@ tdarr/server/
 **/config/cache/
 **/config/logs/
 
-# MCP credentials (OAuth2 tokens — never commit)
-mcp/credentials/
+# MCP gateway client tokens (never commit)
+mcp/tokens.conf
 
 # ------------------------------
 # Git-crypt

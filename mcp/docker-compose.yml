@@ -7,6 +7,7 @@ services:
       - "4781:4781"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tokens.conf:/etc/nginx/mcp-tokens.conf:ro
     networks:
       - services_shared
     depends_on:
@@ -21,14 +22,20 @@ services:
       - HOST=0.0.0.0
       - N8N_API_URL=https://n8n.damianferencz.org/api/v1
       - N8N_API_KEY=${N8N_MCP_API_KEY}
-      - GOOGLE_ACCOUNTS=${GOOGLE_ACCOUNTS:-}
-      - GOOGLE_CREDS_DIR=/run/secrets/google
-    volumes:
-      - ./credentials:/run/secrets/google:ro
+      - RADARR_URL=http://radarr:7878
+      - RADARR_API_KEY=${RADARR_API_KEY}
+      - SONARR_URL=http://sonarr:8989
+      - SONARR_API_KEY=${SONARR_API_KEY}
+      - QBIT_URL=http://qbittorrent:8080
+      - QBIT_USERNAME=${QBIT_USERNAME}
+      - QBIT_PASSWORD=${QBIT_PASSWORD}
     networks:
       - services_shared
+      - media
 
 networks:
   services_shared:
     external: true
     name: services_shared
+  media:
+    external: true
