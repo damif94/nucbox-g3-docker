@@ -53,6 +53,12 @@ the workaround for mobile Chrome not supporting extensions. Runs one headless
 Chromium with the *Bypass Paywalls Clean* extension loaded (`paywall-pdf/`, see
 its README for the engine details).
 
+- **Also an MCP:** the same container serves an internal HTTP API used by the
+  MCP gateway's `paywall` module (`/homelab` tools `paywall_read_article`,
+  `paywall_make_file`, …). PDFs/EPUBs made that way are downloadable for 24h at
+  `https://mcp.damianferencz.org/files/<token>/…`. Telegram and the API run
+  together; `PAYWALL_TELEGRAM_ENABLED=0` in `.env` switches the bot off.
+
 - **EPUB is the default output**; the directory keeps its original name. PDF is
   still reachable per request: `/pdf <link>` for the same reading-mode article,
   and `/raw <link>` for the page as it looks — which stays PDF because a
@@ -79,6 +85,7 @@ its README for the engine details).
 | `/srv/data/paywall-pdf/extension` | `/data/extension` | Unpacked BPC, auto-refreshed weekly and via `/update` in chat |
 | `/srv/data/paywall-pdf/profile` | `/data/profile` | Chrome profile — keeps extension state and any site logins |
 | `/srv/data/paywall-pdf/debug` | `/data/debug` | CLI renders, swept after 7 days |
+| `/srv/data/paywall-pdf/files` | `/data/files` | PDFs/EPUBs made for the MCP, served by link, deleted after 24h |
 
 - **No host port and no UFW rule**: the bot reaches Telegram by *outbound* long
   polling, so nothing new is exposed on the LAN. This is the pattern to prefer
@@ -287,7 +294,7 @@ Services start independently: `cd <service> && docker compose --env-file ../.env
 | watchtower | — | running (weekly; `watchtower-own` hourly for own images) |
 | n8n | 5678 | running (+ sandbox-api/runner, searxng: internal only) |
 | mcp-router | 4781 | running |
-| mcp-server | — (internal) | running (MCP gateway: `/homelab` = all modules; n8n, wikipedia, radarr, sonarr, prowlarr, bazarr, qbittorrent — see `mcp/README.md`) |
+| mcp-server | — (internal) | running (MCP gateway: `/homelab` = all modules; n8n, wikipedia, radarr, sonarr, prowlarr, bazarr, qbittorrent, paywall — see `mcp/README.md`) |
 | evolution-api | 8088 | — |
 | metatube | 8081 | — |
 | emby | 8096 | — |

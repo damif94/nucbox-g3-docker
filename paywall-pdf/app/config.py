@@ -20,6 +20,16 @@ BOT_TOKEN = _env("PAYWALL_BOT_TOKEN", "TELEGRAM_BOT_TOKEN")
 ALLOWED_CHAT_IDS = {
     int(c) for c in _env("PAYWALL_ALLOWED_CHAT_IDS", "TELEGRAM_CHAT_ID").replace(" ", "").split(",") if c
 }
+# The bot can be switched off while the HTTP API (used by the MCP gateway) keeps running.
+TELEGRAM_ENABLED = _env("PAYWALL_TELEGRAM_ENABLED", default="1") == "1"
+
+# --- HTTP API (homelab MCP gateway) ----------------------------------------
+API_KEY = _env("PAYWALL_API_KEY")
+API_PORT = int(_env("PAYWALL_API_PORT", default="8000"))
+FILES_DIR = _env("FILES_DIR", default="/data/files")
+FILES_TTL_H = int(_env("PAYWALL_FILES_TTL_H", default="24"))
+# Public base for download links; mcp-router proxies /files/ here without auth.
+FILES_BASE_URL = _env("PAYWALL_FILES_BASE_URL", default="https://mcp.damianferencz.org/files")
 
 # --- Paths ----------------------------------------------------------------
 EXT_DIR = _env("EXT_DIR", default="/data/extension")
@@ -47,6 +57,8 @@ LOCALE = _env("LOCALE", default="es-UY")
 TIMEZONE = _env("TZ", default="America/Montevideo")
 NAV_TIMEOUT_MS = int(_env("NAV_TIMEOUT_MS", default="60000"))
 JOB_TIMEOUT_S = int(_env("JOB_TIMEOUT_S", default="180"))
+# How long an extracted article is reused (read the text, then ask for its PDF).
+EXTRACT_CACHE_S = int(_env("EXTRACT_CACHE_S", default="1800"))
 SETTLE_MS = int(_env("SETTLE_MS", default="3500"))
 MIN_ARTICLE_CHARS = int(_env("MIN_ARTICLE_CHARS", default="600"))
 # An anti-bot interstitial ("Access Issue Help", Cloudflare's "Just a moment…")

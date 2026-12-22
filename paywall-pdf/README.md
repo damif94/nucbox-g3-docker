@@ -140,6 +140,30 @@ Message the bot:
 Only chat IDs in `PAYWALL_ALLOWED_CHAT_IDS` (default: `TELEGRAM_CHAT_ID`) are
 served; anything else is logged and dropped.
 
+## HTTP API (MCP gateway)
+
+Next to the bot, the same process serves an internal HTTP API on port 8000
+(`app/api.py`), used by the homelab MCP gateway's `paywall` module
+(`mcp/mcp-server/mcps/paywall.py`). Both share the one browser; `Renderer`
+runs their jobs one at a time.
+
+| Route | Auth | What |
+|---|---|---|
+| `POST /article {url}` | `X-Api-Key` | Winning extraction as Markdown text + title, site, byline, engine |
+| `POST /file {url, format, page, raw}` | `X-Api-Key` | Builds the PDF/EPUB, stores it under `/data/files/<token>/` and returns a download link |
+| `GET /status`, `POST /update-extension` | `X-Api-Key` | Same as `/status` and `/update` in chat |
+| `GET /files/<token>/<name>` | none | The file; public through mcp-router at `https://mcp.damianferencz.org/files/…` |
+| `GET /health` | none | Liveness |
+
+- `PAYWALL_API_KEY` (in `../.env`) guards everything but `/files` and `/health`.
+  The container joins `services_shared` so `mcp-server` and `mcp-router` reach
+  it; port 8000 is not published on the host.
+- Download links carry a 32-character random token; files are deleted after
+  `PAYWALL_FILES_TTL_H` (24) hours.
+- An extraction is cached for `EXTRACT_CACHE_S` (30 min): reading an article and
+  then asking for its PDF loads the page once.
+- `PAYWALL_TELEGRAM_ENABLED=0` turns the bot off and keeps the API running.
+
 ## Deploy
 
 ```bash

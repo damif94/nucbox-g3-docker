@@ -17,7 +17,7 @@ from config import (
     BLOCK_MAX_CHARS, BPC_EXT_ID, DEBUG_DIR, DEFAULT_FORMAT, EPUB_COVER,
     EPUB_FETCH_CONCURRENCY,
     EPUB_IMAGE_MAX_WIDTH, EPUB_IMAGE_QUALITY, EPUB_MAX_IMAGE_BYTES,
-    EPUB_MAX_IMAGES, EXT_DIR, JOB_TIMEOUT_S, LOCALE, MIN_ARTICLE_CHARS,
+    EPUB_MAX_IMAGES, EXT_DIR, EXTRACT_CACHE_S, JOB_TIMEOUT_S, LOCALE, MIN_ARTICLE_CHARS,
     NAV_TIMEOUT_MS, PAGE, PDF_PAGE, PROFILE_DIR, READABILITY_JS,
     RESTART_AFTER_JOBS, SETTLE_MS, TIMEZONE, TRY_ARCHIVE_FALLBACK, USER_AGENT,
 )
@@ -403,6 +403,8 @@ class Renderer:
         self._ctx = None
         self._jobs = 0
         self._lock = asyncio.Lock()
+        # url -> (monotonic time, engine, article); see _extract
+        self._cache: dict[str, tuple[float, str, dict]] = {}
         self.ext_version: str | None = None
         self.rules: int = 0
 
@@ -612,8 +614,9 @@ class Renderer:
             await page.close()
 
     # --- public -----------------------------------------------------------
-    async def render(self, url: str, raw: bool = False,
-                     fmt: str = DEFAULT_FORMAT, page: dict | None = None) -> Result:
+    async def _guarded(self, job):
+        """Run one browser job: one at a time, with the timeout and the browser
+        recycling/restart policy. Telegram and the HTTP API share this."""
         async with self._lock:
             if self._ctx is None:
                 await self.start()
@@ -621,8 +624,7 @@ class Renderer:
                 log.info("recycling browser after %d jobs", self._jobs)
                 await self.restart()
             try:
-                return await asyncio.wait_for(self._render(url, raw, fmt, page or PAGE),
-                                              timeout=JOB_TIMEOUT_S)
+                return await asyncio.wait_for(job(), timeout=JOB_TIMEOUT_S)
             except asyncio.TimeoutError:
                 raise RenderError(f"tardó más de {JOB_TIMEOUT_S}s y se canceló") from None
             except PWError as exc:
@@ -631,6 +633,14 @@ class Renderer:
                 raise RenderError(str(exc).splitlines()[0][:200]) from exc
             finally:
                 self._jobs += 1
+
+    async def render(self, url: str, raw: bool = False,
+                     fmt: str = DEFAULT_FORMAT, page: dict | None = None) -> Result:
+        return await self._guarded(lambda: self._render(url, raw, fmt, page or PAGE))
+
+    async def extract(self, url: str) -> tuple[str, dict]:
+        """The winning (engine, article) for a URL, without building a file."""
+        return await self._guarded(lambda: self._extract(url))
 
     async def _render(self, url: str, raw: bool, fmt: str, page: dict) -> Result:
         t0 = time.monotonic()
@@ -642,6 +652,44 @@ class Renderer:
                 raise RenderError("no se pudo imprimir la página")
             return Result(pdf, _host(url), "raw", 0, url, "pdf", page["name"])
 
+        engine, art = await self._extract(url)
+        title = art["title"] or _host(url)
+        fields = dict(
+            title=title,
+            content_html=art["content"],
+            url=url,
+            site=art.get("siteName") or _host(url),
+            byline=art.get("byline", ""),
+            published=_fmt_date(art.get("published", "")),
+            engine=engine,
+        )
+        if fmt == "epub":
+            blob = await self._build_epub(art, fields)
+        else:
+            blob = await self._print_doc(build_page(**fields, page=page), url, page)
+        log.info("rendered %s via %s: %d chars, %s%s %d KB, %.1fs",
+                 _host(url), engine, art["chars"], fmt,
+                 f" {page['name']}" if fmt == "pdf" else "", len(blob) // 1024,
+                 time.monotonic() - t0)
+        return Result(blob, title, engine, art["chars"], url, fmt,
+                      page["name"] if fmt == "pdf" else "")
+
+    async def _extract(self, url: str) -> tuple[str, dict]:
+        """Race the engines and return the winning (engine, article).
+
+        Kept for EXTRACT_CACHE_S so that reading an article and then asking for
+        its PDF/EPUB (the MCP flow) loads the page once, not twice."""
+        hit = self._cache.get(url)
+        if hit and time.monotonic() - hit[0] < EXTRACT_CACHE_S:
+            log.info("extract cache hit for %s", _host(url))
+            return hit[1], hit[2]
+        engine, art = await self._extract_uncached(url)
+        now = time.monotonic()
+        self._cache = {u: v for u, v in self._cache.items() if now - v[0] < EXTRACT_CACHE_S}
+        self._cache[url] = (now, engine, art)
+        return engine, art
+
+    async def _extract_uncached(self, url: str) -> tuple[str, dict]:
         candidates: list[tuple[str, dict]] = []
         blocked: list[tuple[str, str]] = []
 
@@ -689,27 +737,7 @@ class Renderer:
                 f"solo se recuperaron {art['chars']} caracteres — probablemente el sitio "
                 f"bloquea el acceso automatizado. Probá /raw {url}"
             )
-
-        title = art["title"] or _host(url)
-        fields = dict(
-            title=title,
-            content_html=art["content"],
-            url=url,
-            site=art.get("siteName") or _host(url),
-            byline=art.get("byline", ""),
-            published=_fmt_date(art.get("published", "")),
-            engine=engine,
-        )
-        if fmt == "epub":
-            blob = await self._build_epub(art, fields)
-        else:
-            blob = await self._print_doc(build_page(**fields, page=page), url, page)
-        log.info("rendered %s via %s: %d chars, %s%s %d KB, %.1fs",
-                 _host(url), engine, art["chars"], fmt,
-                 f" {page['name']}" if fmt == "pdf" else "", len(blob) // 1024,
-                 time.monotonic() - t0)
-        return Result(blob, title, engine, art["chars"], url, fmt,
-                      page["name"] if fmt == "pdf" else "")
+        return engine, art
 
     # --- EPUB -------------------------------------------------------------
     async def _build_epub(self, art: dict, fields: dict) -> bytes:

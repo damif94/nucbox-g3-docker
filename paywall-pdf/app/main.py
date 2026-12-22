@@ -1,4 +1,6 @@
-"""Telegram bot: send a link, get the article back as a phone-sized PDF.
+"""paywall-pdf: Telegram bot + internal HTTP API (for the homelab MCP gateway).
+
+Telegram: send a link, get the article back as a phone-sized PDF.
 
 Runs one long-lived headless Chromium with the Bypass Paywalls Clean extension
 loaded, and serves one render at a time (this box has 4 cores).
@@ -14,6 +16,7 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 import config
 import extension
+from api import Api
 from render import RenderError, Renderer
 from telegram import Telegram
 
@@ -274,6 +277,31 @@ class Bot:
     async def run(self) -> None:
         sweep_debug()
         await self.renderer.start()
+        # The HTTP API (MCP gateway) and the Telegram bot share one browser;
+        # Renderer serialises their jobs.
+        api = Api(self.renderer, self)
+        await api.start()
+        workers = [asyncio.create_task(self.refresher()),
+                   asyncio.create_task(api.sweeper())]
+        telegram = config.TELEGRAM_ENABLED and bool(config.BOT_TOKEN)
+        if not telegram:
+            log.info("Telegram bot disabled (PAYWALL_TELEGRAM_ENABLED=%s, token %s); API only",
+                     int(config.TELEGRAM_ENABLED), "set" if config.BOT_TOKEN else "missing")
+        try:
+            if telegram:
+                await self._telegram_ready()
+                workers.append(asyncio.create_task(self.worker()))
+                await self._poll()
+            else:
+                await self._stop.wait()
+        finally:
+            for w in workers:
+                w.cancel()
+            await api.stop()
+            await self.renderer.stop()
+            await self.tg.close()
+
+    async def _telegram_ready(self) -> None:
         me = await self.tg.me()
         # Publishes the index to the menu button next to the input box. The
         # token may be shared with watchtower, which only ever sends — so it
@@ -284,23 +312,16 @@ class Bot:
         if not config.ALLOWED_CHAT_IDS:
             log.warning("no chat allowlist configured — anyone who finds the bot can use it")
 
-        workers = [asyncio.create_task(self.worker()),
-                   asyncio.create_task(self.refresher())]
-        try:
-            while not self._stop.is_set():
-                try:
-                    for update in await self.tg.get_updates():
-                        msg = update.get("message") or update.get("edited_message")
-                        if msg:
-                            await self.handle(msg)
-                except Exception:
-                    log.exception("poll error; backing off")
-                    await asyncio.sleep(5)
-        finally:
-            for w in workers:
-                w.cancel()
-            await self.renderer.stop()
-            await self.tg.close()
+    async def _poll(self) -> None:
+        while not self._stop.is_set():
+            try:
+                for update in await self.tg.get_updates():
+                    msg = update.get("message") or update.get("edited_message")
+                    if msg:
+                        await self.handle(msg)
+            except Exception:
+                log.exception("poll error; backing off")
+                await asyncio.sleep(5)
 
     def request_stop(self) -> None:
         log.info("shutting down")

@@ -30,6 +30,8 @@ services:
       - PROWLARR_API_KEY=${PROWLARR_API_KEY}
       - BAZARR_URL=http://bazarr:6767
       - BAZARR_API_KEY=${BAZARR_API_KEY}
+      - PAYWALL_URL=http://paywall-pdf:8000
+      - PAYWALL_API_KEY=${PAYWALL_API_KEY}
       - QBIT_URL=http://qbittorrent:8080
       - QBIT_USERNAME=${QBIT_USERNAME}
       - QBIT_PASSWORD=${QBIT_PASSWORD}

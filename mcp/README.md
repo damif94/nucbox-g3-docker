@@ -13,12 +13,14 @@ mcp.damianferencz.org:443  (NPM)
     ▼
 mcp-router:4781  (nginx — checks the token for the requested module)
     ├── /<name>     → mcp-server:3000/<name>/   (one regex route for every module)
+    ├── /files/…    → paywall-pdf:8000 (download links, no bearer; random token, 24h)
     └── /health     → 200 OK (no auth)
 
 mcp-server:3000  (single Python process)
     ├── /homelab      ← every module below in one server (tools: <module>_<tool>)
     ├── /bazarr       ← mcps/bazarr.py
     ├── /n8n          ← mcps/n8n.py
+    ├── /paywall      ← mcps/paywall.py → paywall-pdf:8000 (its HTTP API)
     ├── /prowlarr     ← mcps/prowlarr.py
     ├── /qbittorrent  ← mcps/qbittorrent.py
     ├── /radarr       ← mcps/radarr.py
@@ -46,6 +48,7 @@ mcp/
         ├── _arr.py        ← shared Servarr client (underscore: not mounted)
         ├── bazarr.py
         ├── n8n.py
+        ├── paywall.py
         ├── prowlarr.py
         ├── qbittorrent.py
         ├── radarr.py
@@ -137,6 +140,7 @@ To rotate a token: replace it in `tokens.conf`, restart the router, and update e
 | `/sonarr` | Series: search, add, list, calendar, missing episodes, queue, trigger search, quality profiles |
 | `/prowlarr` | Indexers with failure status, health, test all indexers, search releases with magnet links (no grab), find and add public indexers |
 | `/bazarr` | Subtitles: status (providers, health), missing for episodes/movies, search one, search all missing, language profiles |
+| `/paywall` | Paywalled articles: read as Markdown, make a PDF/EPUB with a 24h download link, status, update the extension |
 | `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
 | `/wikipedia` | Wikipedia search tools |
 
@@ -150,6 +154,7 @@ The gateway joins the `media` network to reach the *arr containers by name. Env 
 | sonarr | `SONARR_API_KEY` (URL fixed to `http://sonarr:8989`); optional `SONARR_DEFAULT_PROFILE` |
 | prowlarr | `PROWLARR_API_KEY` (URL fixed to `http://prowlarr:9696`) |
 | bazarr | `BAZARR_API_KEY` (Settings → General → Security; URL fixed to `http://bazarr:6767`) |
+| paywall | `PAYWALL_API_KEY` (shared with paywall-pdf; URL fixed to `http://paywall-pdf:8000`) |
 | qbittorrent | `QBIT_USERNAME`, `QBIT_PASSWORD` (shared with book-torrent-bot) |
 
 Prowlarr's own `magnetUrl`/`downloadUrl` are proxy links with its API key in them; `search_releases` builds the magnet from the info hash instead, so never return those fields.

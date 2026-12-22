@@ -17,20 +17,35 @@ services:
       - PDF_PAGE=${PAYWALL_PDF_PAGE:-iphone}
       # Output for a bare link: 'pdf' (phone-sized) or 'epub'
       - DEFAULT_FORMAT=${PAYWALL_DEFAULT_FORMAT:-pdf}
+      # Telegram bot on/off; the HTTP API for the MCP gateway always runs
+      - PAYWALL_TELEGRAM_ENABLED=${PAYWALL_TELEGRAM_ENABLED:-1}
+      - PAYWALL_API_KEY=${PAYWALL_API_KEY:?set PAYWALL_API_KEY in .env}
+      - PAYWALL_FILES_BASE_URL=https://mcp.damianferencz.org/files
     volumes:
       # Chrome profile: keeps extension state and any site logins across restarts
       - /srv/data/paywall-pdf/profile:/data/profile
       # Unpacked extension: refreshed in place by /update, no rebuild needed
       - /srv/data/paywall-pdf/extension:/data/extension
       - /srv/data/paywall-pdf/debug:/data/debug
+      # PDFs/EPUBs made for the MCP, served by link and deleted after 24h
+      - /srv/data/paywall-pdf/files:/data/files
     # Chromium crashes with the default 64 MB /dev/shm
     shm_size: 1gb
     mem_limit: 3g
     labels:
       # Locally built image, nothing for watchtower to pull
       - com.centurylinklabs.watchtower.enable=false
+    # services_shared: reachable by mcp-server (API) and mcp-router (/files links)
+    networks:
+      - default
+      - services_shared
     logging:
       driver: json-file
       options:
         max-size: 10m
         max-file: "3"
+
+networks:
+  services_shared:
+    external: true
+    name: services_shared
