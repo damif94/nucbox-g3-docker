@@ -287,7 +287,7 @@ Services start independently: `cd <service> && docker compose --env-file ../.env
 | watchtower | — | running (weekly; `watchtower-own` hourly for own images) |
 | n8n | 5678 | running (+ sandbox-api/runner, searxng: internal only) |
 | mcp-router | 4781 | running |
-| mcp-server | — (internal) | running (MCP gateway: `/homelab` = all modules; n8n, wikipedia, radarr, sonarr, qbittorrent — see `mcp/README.md`) |
+| mcp-server | — (internal) | running (MCP gateway: `/homelab` = all modules; n8n, wikipedia, radarr, sonarr, prowlarr, bazarr, qbittorrent — see `mcp/README.md`) |
 | evolution-api | 8088 | — |
 | metatube | 8081 | — |
 | emby | 8096 | — |

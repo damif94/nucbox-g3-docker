@@ -17,7 +17,9 @@ mcp-router:4781  (nginx — checks the token for the requested module)
 
 mcp-server:3000  (single Python process)
     ├── /homelab      ← every module below in one server (tools: <module>_<tool>)
+    ├── /bazarr       ← mcps/bazarr.py
     ├── /n8n          ← mcps/n8n.py
+    ├── /prowlarr     ← mcps/prowlarr.py
     ├── /qbittorrent  ← mcps/qbittorrent.py
     ├── /radarr       ← mcps/radarr.py
     ├── /sonarr       ← mcps/sonarr.py
@@ -42,7 +44,9 @@ mcp/
     ├── server.py          ← auto-discovers and mounts mcps/*
     └── mcps/
         ├── _arr.py        ← shared Servarr client (underscore: not mounted)
+        ├── bazarr.py
         ├── n8n.py
+        ├── prowlarr.py
         ├── qbittorrent.py
         ├── radarr.py
         ├── sonarr.py
@@ -131,6 +135,8 @@ To rotate a token: replace it in `tokens.conf`, restart the router, and update e
 | `/n8n` | n8n automation tools |
 | `/radarr` | Movies: search, add, list (missing/downloaded), queue, trigger search, quality profiles |
 | `/sonarr` | Series: search, add, list, calendar, missing episodes, queue, trigger search, quality profiles |
+| `/prowlarr` | Indexers with failure status, health, test all indexers, search releases (read-only, no grab) |
+| `/bazarr` | Subtitles: status (providers, health), missing for episodes/movies, search one, search all missing, language profiles |
 | `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
 | `/wikipedia` | Wikipedia search tools |
 
@@ -142,6 +148,8 @@ The gateway joins the `media` network to reach the *arr containers by name. Env 
 |---|---|
 | radarr | `RADARR_API_KEY` (URL fixed to `http://radarr:7878`); optional `RADARR_DEFAULT_PROFILE` |
 | sonarr | `SONARR_API_KEY` (URL fixed to `http://sonarr:8989`); optional `SONARR_DEFAULT_PROFILE` |
+| prowlarr | `PROWLARR_API_KEY` (URL fixed to `http://prowlarr:9696`) |
+| bazarr | `BAZARR_API_KEY` (Settings → General → Security; URL fixed to `http://bazarr:6767`) |
 | qbittorrent | `QBIT_USERNAME`, `QBIT_PASSWORD` (shared with book-torrent-bot) |
 
 Without a default profile, `add_movie` / `add_series` use the quality profile most used in the library.

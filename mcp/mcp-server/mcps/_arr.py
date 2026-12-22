@@ -8,10 +8,11 @@ import httpx
 
 
 class ArrClient:
-    """Thin async client for a Servarr v3 API, configured from <PREFIX>_URL / <PREFIX>_API_KEY."""
+    """Thin async client for a Servarr API (v3 for Radarr/Sonarr, v1 for Prowlarr),
+    configured from <PREFIX>_URL / <PREFIX>_API_KEY."""
 
-    def __init__(self, prefix: str):
-        self.base = os.environ[f"{prefix}_URL"].rstrip("/") + "/api/v3"
+    def __init__(self, prefix: str, api_version: str = "v3"):
+        self.base = os.environ[f"{prefix}_URL"].rstrip("/") + f"/api/{api_version}"
         self.key = os.environ[f"{prefix}_API_KEY"]
         self.default_profile = os.environ.get(f"{prefix}_DEFAULT_PROFILE")
 
