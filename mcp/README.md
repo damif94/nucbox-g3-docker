@@ -135,7 +135,7 @@ To rotate a token: replace it in `tokens.conf`, restart the router, and update e
 | `/n8n` | n8n automation tools |
 | `/radarr` | Movies: search, add, list (missing/downloaded), queue, trigger search, quality profiles |
 | `/sonarr` | Series: search, add, list, calendar, missing episodes, queue, trigger search, quality profiles |
-| `/prowlarr` | Indexers with failure status, health, test all indexers, search releases (read-only, no grab) |
+| `/prowlarr` | Indexers with failure status, health, test all indexers, search releases with magnet links (no grab), find and add public indexers |
 | `/bazarr` | Subtitles: status (providers, health), missing for episodes/movies, search one, search all missing, language profiles |
 | `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
 | `/wikipedia` | Wikipedia search tools |
@@ -151,6 +151,8 @@ The gateway joins the `media` network to reach the *arr containers by name. Env 
 | prowlarr | `PROWLARR_API_KEY` (URL fixed to `http://prowlarr:9696`) |
 | bazarr | `BAZARR_API_KEY` (Settings → General → Security; URL fixed to `http://bazarr:6767`) |
 | qbittorrent | `QBIT_USERNAME`, `QBIT_PASSWORD` (shared with book-torrent-bot) |
+
+Prowlarr's own `magnetUrl`/`downloadUrl` are proxy links with its API key in them; `search_releases` builds the magnet from the info hash instead, so never return those fields.
 
 Without a default profile, `add_movie` / `add_series` use the quality profile most used in the library.
 | `/health` | Health check — no auth required |

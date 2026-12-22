@@ -16,8 +16,8 @@ class ArrClient:
         self.key = os.environ[f"{prefix}_API_KEY"]
         self.default_profile = os.environ.get(f"{prefix}_DEFAULT_PROFILE")
 
-    async def request(self, method: str, path: str, **kw):
-        async with httpx.AsyncClient(timeout=30.0) as c:
+    async def request(self, method: str, path: str, timeout: float = 30.0, **kw):
+        async with httpx.AsyncClient(timeout=timeout) as c:
             r = await c.request(method, self.base + path, headers={"X-Api-Key": self.key}, **kw)
             r.raise_for_status()
             return r.json() if r.content else None
