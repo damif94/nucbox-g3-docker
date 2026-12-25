@@ -39,9 +39,12 @@ services:
       - EVOLUTION_API_KEY=${EVOLUTION_API_KEY}
       # Accounts the whatsapp module may use, first = default. Evolution also holds other people's.
       - WHATSAPP_INSTANCES=${WHATSAPP_INSTANCES:-Dami}
+      - TEMP_UPLOAD_URL=https://mcp.damianferencz.org/u
     volumes:
-      # Files to send with whatsapp_send_file(path=...)
-      - /srv/data/whatsapp-outbox:/outbox:ro
+      # Files to send with whatsapp_send_file(path=...); temp_upload writes here
+      - /srv/data/whatsapp-outbox:/outbox
+      # temp_upload's record of the files it made, so it only deletes its own
+      - /srv/data/mcp-server:/state
     networks:
       - services_shared
       - media

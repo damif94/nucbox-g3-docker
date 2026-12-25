@@ -4,8 +4,12 @@ Every module in mcps/ that defines register(mcp) becomes its own MCP server,
 mounted at /<module-name> (underscores become dashes: my_mod.py -> /my-mod),
 and all of them together at /homelab.
 Adding an integration is just dropping a file in mcps/ and rebuilding.
+
+register() may return {"routes": [...], "background": async_fn} to also serve
+plain HTTP routes and run a task for the life of the server.
 """
 
+import asyncio
 import importlib
 import logging
 import os
@@ -29,6 +33,17 @@ logging.basicConfig(level=logging.INFO)
 AGGREGATE = "homelab"  # route that bundles every module into one MCP server
 
 
+ROUTES = []  # plain HTTP routes contributed by modules
+BACKGROUND = []  # async functions run while the server is up
+
+
+class HideUploadTokens(logging.Filter):
+    """Drop access-log lines for /u/<token>: the token is a credential."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "/u/" not in record.getMessage()
+
+
 def load_modules() -> dict[str, FastMCP]:
     """Import every mcps/<name>.py and build one FastMCP server per module."""
     servers = {}
@@ -45,13 +60,16 @@ def load_modules() -> dict[str, FastMCP]:
             continue
         mcp = FastMCP(route)
         try:
-            register(mcp)
+            extra = register(mcp) or {}
         except Exception:
             # A module with missing config (e.g. an unset env var) must not take
             # the other integrations down with it.
             log.exception("skipping MCP %r: register() failed", route)
             continue
         servers[route] = mcp
+        ROUTES.extend(extra.get("routes", []))
+        if "background" in extra:
+            BACKGROUND.append(extra["background"])
         log.info("mounted MCP /%s", route)
     return servers
 
@@ -78,14 +96,19 @@ APPS = {
 
 @asynccontextmanager
 async def lifespan(app):
+    # Added here because uvicorn sets up its loggers after this file is imported.
+    logging.getLogger("uvicorn.access").addFilter(HideUploadTokens())
     async with AsyncExitStack() as stack:
         for sub in APPS.values():
             await stack.enter_async_context(sub.lifespan(app))
+        tasks = [asyncio.create_task(fn()) for fn in BACKGROUND]
         yield
+        for t in tasks:
+            t.cancel()
 
 
 app = Starlette(
-    routes=[Mount(f"/{route}", app=sub) for route, sub in APPS.items()],
+    routes=ROUTES + [Mount(f"/{route}", app=sub) for route, sub in APPS.items()],
     lifespan=lifespan,
 )
 

@@ -13,6 +13,7 @@ mcp.damianferencz.org:443  (NPM)
     ▼
 mcp-router:4781  (nginx — checks the token for the requested module)
     ├── /<name>     → mcp-server:3000/<name>/   (one regex route for every module)
+    ├── /u/<token>  → mcp-server:3000 (one-time uploads, PUT only, no bearer, never logged)
     ├── /files/…    → paywall-pdf:8000 (download links, no bearer; random token, 24h)
     └── /health     → 200 OK (no auth)
 
@@ -25,6 +26,7 @@ mcp-server:3000  (single Python process)
     ├── /qbittorrent  ← mcps/qbittorrent.py
     ├── /radarr       ← mcps/radarr.py
     ├── /sonarr       ← mcps/sonarr.py
+    ├── /temp-upload  ← mcps/temp_upload.py (also serves /u/<token>)
     ├── /whatsapp     ← mcps/whatsapp.py → evolution-api:8080
     └── /wikipedia    ← mcps/wikipedia.py
 ```
@@ -54,6 +56,7 @@ mcp/
         ├── qbittorrent.py
         ├── radarr.py
         ├── sonarr.py
+        ├── temp_upload.py
         ├── whatsapp.py
         └── wikipedia.py
 ```
@@ -85,7 +88,7 @@ mcp/
    docker logs mcp-server | grep mounted   # expect: mounted MCP /<name>
    ```
 
-   No change to `server.py` or `nginx.conf` is needed. The module's tools also appear in `/homelab` as `<name>_<tool>`, so clients connected there get them after reconnecting. Tokens with access to every module can use it right away; a scoped token needs a line in `tokens.conf`.
+   No change to `server.py` or `nginx.conf` is needed. `register()` can also return `{"routes": [...], "background": async_fn}` to serve plain HTTP routes (these do need a location in `nginx.conf`) or run a task. The module's tools also appear in `/homelab` as `<name>_<tool>`, so clients connected there get them after reconnecting. Tokens with access to every module can use it right away; a scoped token needs a line in `tokens.conf`.
 
 3. **Verify** (expects `200`):
 
@@ -144,6 +147,7 @@ To rotate a token: replace it in `tokens.conf`, restart the router, and update e
 | `/bazarr` | Subtitles: status (providers, health), missing for episodes/movies, search one, search all missing, language profiles |
 | `/paywall` | Paywalled articles: read as Markdown, make a PDF/EPUB with a 24h download link, status, update the extension |
 | `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
+| `/temp-upload` | One-time upload URL, so an assistant without LAN access can put a file in the WhatsApp outbox |
 | `/whatsapp` | WhatsApp from the user's own account: connection status, find contacts/groups, send text, send files (URL, outbox path or base64) and voice notes |
 | `/wikipedia` | Wikipedia search tools |
 
@@ -168,6 +172,17 @@ The gateway joins the `media` network to reach the *arr containers by name. Env 
 - Files on the box: copy them to `/srv/data/whatsapp-outbox/` (mounted read-only at `/outbox`) and pass the name as `path`. Nothing cleans that folder.
 - Don't use Evolution's `fetchAllGroups` for group names: it takes ~40 s and trips WhatsApp's rate limit. `findContacts` already has them.
 - `accepted: true` is not proof of delivery. Messages to your own chat stay `PENDING` in Evolution's DB.
+
+### temp_upload
+
+Flow: `temp_upload_create(filename, ttl_minutes=60)` → `curl -T file "<upload_url>"` → `whatsapp_send_file(path=stored_name, filename=...)` → deleted at `delete_at` (checked every 5 min and at start).
+
+- Public at `https://mcp.damianferencz.org/u/<token>` (`TEMP_UPLOAD_URL` in the compose file). PUT only; there is no way to list or download. Answers: 201 with sha256, 404 (unknown, used or expired), 405, 413.
+- The token is the only credential: 32 random bytes, one use, valid 10 min (or until `delete_at` if sooner), stored as a hash. A failed upload spends it.
+- Limits: 60 MB per file, 5 links in use, 200 MB in total.
+- **Never log `/u/`.** It is silenced in three places: NPM (proxy host 19, `advanced_config`), `mcp/nginx.conf`, and the uvicorn filter in `server.py`. If host 19 is ever recreated in NPM, put its `location ^~ /u/` block back (copy the one in `mcp/nginx.conf`, with `proxy_pass http://192.168.0.100:4781;`), or tokens end up in its access log.
+- `/srv/data/mcp-server/temp_uploads.json` records the files it created; only those are ever deleted. Files copied to the outbox by hand stay.
+- A claude.ai assistant needs `mcp.damianferencz.org` allowed under Settings > Capabilities to run the `curl`.
 
 Prowlarr's own `magnetUrl`/`downloadUrl` are proxy links with its API key in them; `search_releases` builds the magnet from the info hash instead, so never return those fields.
 
