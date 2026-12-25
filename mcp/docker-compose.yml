@@ -35,6 +35,13 @@ services:
       - QBIT_URL=http://qbittorrent:8080
       - QBIT_USERNAME=${QBIT_USERNAME}
       - QBIT_PASSWORD=${QBIT_PASSWORD}
+      - EVOLUTION_URL=http://evolution-api:8080
+      - EVOLUTION_API_KEY=${EVOLUTION_API_KEY}
+      # Accounts the whatsapp module may use, first = default. Evolution also holds other people's.
+      - WHATSAPP_INSTANCES=${WHATSAPP_INSTANCES:-Dami}
+    volumes:
+      # Files to send with whatsapp_send_file(path=...)
+      - /srv/data/whatsapp-outbox:/outbox:ro
     networks:
       - services_shared
       - media

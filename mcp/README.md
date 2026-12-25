@@ -25,6 +25,7 @@ mcp-server:3000  (single Python process)
     ├── /qbittorrent  ← mcps/qbittorrent.py
     ├── /radarr       ← mcps/radarr.py
     ├── /sonarr       ← mcps/sonarr.py
+    ├── /whatsapp     ← mcps/whatsapp.py → evolution-api:8080
     └── /wikipedia    ← mcps/wikipedia.py
 ```
 
@@ -53,6 +54,7 @@ mcp/
         ├── qbittorrent.py
         ├── radarr.py
         ├── sonarr.py
+        ├── whatsapp.py
         └── wikipedia.py
 ```
 
@@ -142,6 +144,7 @@ To rotate a token: replace it in `tokens.conf`, restart the router, and update e
 | `/bazarr` | Subtitles: status (providers, health), missing for episodes/movies, search one, search all missing, language profiles |
 | `/paywall` | Paywalled articles: read as Markdown, make a PDF/EPUB with a 24h download link, status, update the extension |
 | `/qbittorrent` | Torrents: list, transfer stats, files, pause/resume, delete (dry run unless `confirm=true`) |
+| `/whatsapp` | WhatsApp from the user's own account: connection status, find contacts/groups, send text, send files (URL, outbox path or base64) and voice notes |
 | `/wikipedia` | Wikipedia search tools |
 
 ### Module config
@@ -156,6 +159,15 @@ The gateway joins the `media` network to reach the *arr containers by name. Env 
 | bazarr | `BAZARR_API_KEY` (Settings → General → Security; URL fixed to `http://bazarr:6767`) |
 | paywall | `PAYWALL_API_KEY` (shared with paywall-pdf; URL fixed to `http://paywall-pdf:8000`) |
 | qbittorrent | `QBIT_USERNAME`, `QBIT_PASSWORD` (shared with book-torrent-bot) |
+| whatsapp | `EVOLUTION_API_KEY` (shared with evolution-api; URL fixed to `http://evolution-api:8080`); optional `WHATSAPP_INSTANCES` |
+
+### whatsapp
+
+- Sends through Evolution API, only from the accounts in `WHATSAPP_INSTANCES` (default `Dami`; first = default). Evolution also holds other people's accounts and its key opens all of them, so the module enforces the list.
+- `to` takes a number or an id from `find_contact`, never a name, so a repeated name can't reach the wrong person.
+- Files on the box: copy them to `/srv/data/whatsapp-outbox/` (mounted read-only at `/outbox`) and pass the name as `path`. Nothing cleans that folder.
+- Don't use Evolution's `fetchAllGroups` for group names: it takes ~40 s and trips WhatsApp's rate limit. `findContacts` already has them.
+- `accepted: true` is not proof of delivery. Messages to your own chat stay `PENDING` in Evolution's DB.
 
 Prowlarr's own `magnetUrl`/`downloadUrl` are proxy links with its API key in them; `search_releases` builds the magnet from the info hash instead, so never return those fields.
 
